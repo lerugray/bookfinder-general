@@ -56,11 +56,19 @@ def _validate_deps():
     if AA_KEY:
         logger.info(f"ANNAS_KEY configured — fast downloads enabled")
 
-    for mod, name in [("pymupdf4llm", "PDF text extraction"), ("deep_translator", "translation"), ("rapidocr_onnxruntime", "OCR for scanned PDFs")]:
+    for mod, name in [("pymupdf4llm", "PDF text extraction"), ("deep_translator", "translation")]:
         try:
             __import__(mod)
         except ImportError:
             logger.warning(f"{mod} not installed — {name} disabled")
+
+    try:
+        __import__("rapidocr")
+    except ImportError:
+        try:
+            __import__("rapidocr_onnxruntime")
+        except ImportError:
+            logger.warning("rapidocr not installed — OCR for scanned PDFs disabled")
 
 
 def _sync_library(entry):

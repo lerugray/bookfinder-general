@@ -165,7 +165,7 @@ def save_book(
         if RAPIDOCR_AVAILABLE:
             print(f"[bookfinder] Large file ({file_size_mb:.1f}MB) — OCR available, attempting extraction", file=sys.stderr)
         else:
-            print(f"[bookfinder] Skipping extraction: file is {file_size_mb:.1f}MB (limit 25MB, install rapidocr-onnxruntime for OCR)", file=sys.stderr)
+            print(f"[bookfinder] Skipping extraction: file is {file_size_mb:.1f}MB (limit 25MB, install rapidocr for OCR)", file=sys.stderr)
             extract_text = False
 
     if extract_text:

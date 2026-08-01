@@ -5,10 +5,15 @@ import re
 import sys
 
 try:
-    from rapidocr_onnxruntime import RapidOCR
+    from rapidocr import RapidOCR
     RAPIDOCR_AVAILABLE = True
 except ImportError:
-    RAPIDOCR_AVAILABLE = False
+    try:
+        from rapidocr_onnxruntime import RapidOCR
+        RAPIDOCR_AVAILABLE = True
+    except ImportError:
+        RapidOCR = None
+        RAPIDOCR_AVAILABLE = False
 
 
 def extract_to_markdown(filepath: str) -> str:
@@ -67,19 +72,46 @@ def _extract_pdf_with_ocr(filepath: str) -> str:
         pix = page.get_pixmap(dpi=200)
         img_bytes = pix.tobytes("png")
 
-        # OCR the image
-        result, _ = ocr(img_bytes)
-        if result:
-            page_text = "\n".join(line[1] for line in result)
-            if page_text.strip():
-                text_parts.append(f"<!-- Page {page_num + 1} -->\n\n{page_text.strip()}")
+        # OCR the image (modern v3 returns an object; legacy v1 returns a tuple)
+        result = ocr(img_bytes)
+        page_text = _rapidocr_result_to_text(result)
+        if page_text.strip():
+            text_parts.append(f"<!-- Page {page_num + 1} -->\n\n{page_text.strip()}")
 
         if (page_num + 1) % 50 == 0:
             print(f"[bookfinder] OCR progress: {page_num + 1}/{len(doc)} pages", file=sys.stderr)
 
+    page_count = len(doc)
     doc.close()
-    print(f"[bookfinder] OCR complete: {len(doc)} pages processed", file=sys.stderr)
+    print(f"[bookfinder] OCR complete: {page_count} pages processed", file=sys.stderr)
     return _clean_markdown("\n\n---\n\n".join(text_parts))
+
+
+def _rapidocr_result_to_text(result) -> str:
+    """Normalize RapidOCR output from modern v3 or legacy v1 into plain text."""
+    if result is None:
+        return ""
+
+    # Modern rapidocr v3: RapidOCROutput with .txts
+    if hasattr(result, "txts"):
+        return "\n".join(result.txts or [])
+
+    # Legacy rapidocr_onnxruntime v1: (result_list, _)
+    if isinstance(result, tuple):
+        result = result[0]
+    if result is None:
+        return ""
+
+    if isinstance(result, list):
+        lines = []
+        for line in result:
+            if isinstance(line, (list, tuple)) and len(line) >= 2:
+                lines.append(str(line[1]))
+            elif isinstance(line, str):
+                lines.append(line)
+        return "\n".join(lines)
+
+    return ""
 
 
 def _extract_epub(filepath: str) -> str:
