@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "bookfinder-general"
-version = "0.2.0"
+version = "0.3.0"
 description = "Research book finder, downloader, processor, and summarizer"
 license = {text = "MIT"}
 requires-python = ">=3.11"
@@ -31,6 +31,7 @@ test = [
 
 [project.scripts]
 bookfinder-mcp = "bookfinder_general.mcp_server:run_server"
+bookfinder-doctor = "bookfinder_general.doctor:run_doctor"
 
 [project.urls]
 Homepage = "https://github.com/lerugray/bookfinder-general"

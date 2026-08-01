@@ -4,7 +4,7 @@
 
 # Bookfinder General
 
-**Search. Download. Extract. Translate. Summarize.**
+**Search. Download. Extract. Translate. Summarize. Turn any book into an agent skill.**
 
 MCP server and research tool. Finds books on Anna's Archive, downloads them, pulls out the text, translates if needed, and writes summaries. Works with any MCP-compatible AI tool (Claude Code, Cursor, Windsurf, Continue.dev, and others).
 
@@ -57,10 +57,31 @@ Search query ──> Anna's Archive ──> Download ──> Extract text ──
 | **PDF Reports** | Cover pages, headings, page numbers. Proper typography |
 | **Topic Briefs** | Combine multiple books into one research brief |
 | **Library** | Organized collection with metadata, full-text search, git sync |
+| **Book → Skill** | Turn any downloaded book into a reusable agent skill — frameworks, glossary, chapter index, even a calculator that runs the book's own method ([details](#book--skill)) |
 
 ---
 
-## Quick Start
+## Book → Skill
+
+Downloading a book is the start, not the end. The [`skills/`](skills/) directory turns a book you've pulled into the library into a reusable skill your AI loads on demand — built from the actual text, not its training-data memory of the book.
+
+Two kinds come out, depending on the book:
+
+- A **study-skill** for any clean book: the author's frameworks, a glossary, and a chapter index that loads the right chapter when you ask about a topic.
+- A **methodology-skill** for books with a quantitative model: all of that, plus a small calculator that *runs* the book's method. Every number is tagged with where it came from, and the calculator ships a `selftest` that has to reproduce the book's own worked figures — if it can't, it isn't trusted.
+
+The catch is extraction quality, and the `prepare_book_for_skill` tool checks it first. A clean EPUB becomes a real calculator; a scanned-image PDF, whose tables come out as noise, becomes a reference at best — so the probe tells you to re-grab the EPUB before building anything on sand. (Same reason search sorts EPUB-first.)
+
+Two worked examples ship in [`skills/examples/`](skills/examples/), both built from library books:
+
+- **`macedonian-logistics-advisor`** (Engels, *Alexander the Great and the Logistics of the Macedonian Army*) — computes an army's daily grain/water/forage, the pack-animals needed to carry it, how far it can march from a depot, and whether a desert crossing is survivable. Its selftest reproduces Engels's own pack-animal counts to within a rounding error.
+- **`macedonian-phalanx-advisor`** (Taylor, *The Macedonian Phalanx*) — computes formation frontage and depth, how many sarissa-points project from the hedge, the unit breakdown from file to full phalanx, and frontal density against a Roman line.
+
+See [`skills/README.md`](skills/README.md) for the generator recipe.
+
+---
+
+## Quick Start## Quick Start
 
 ### Install
 
@@ -76,8 +97,16 @@ pip install -e .
 pip install -e ".[browser]"    # Browser automation (needed for search — Cloudflare bypass)
 playwright install chromium
 
-pip install -e ".[ocr]"        # OCR for scanned PDFs (RapidOCR)
+pip install -e ".[ocr]"        # OCR for scanned PDFs (RapidOCR, works on Python 3.11–3.14)
 ```
+
+**Then check your install:**
+
+```bash
+python -m bookfinder_general doctor
+```
+
+One table: every dependency, the browser binary, your key, the write paths — each with the exact command to fix it. If something misbehaves later, run this first.
 
 > **Note:** Playwright is required for searching Anna's Archive (Cloudflare protection). An `ANNAS_KEY` lets you skip Playwright for *downloads* but not for search.
 
@@ -171,26 +200,6 @@ Then ask your AI:
 | `save_book_summary` | Save a generated summary as Markdown + polished PDF |
 | `save_research_brief` | Save a cross-book topic brief as Markdown + PDF |
 | `prepare_book_for_skill` | Health-check a library book and prep it for the Book → Skill generator |
-
----
-
-## Book → Skill
-
-Downloading a book is the start, not the end. The [`skills/`](skills/) directory turns a book you've pulled into the library into a reusable skill your AI loads on demand — built from the actual text, not its training-data memory of the book.
-
-Two kinds come out, depending on the book:
-
-- A **study-skill** for any clean book: the author's frameworks, a glossary, and a chapter index that loads the right chapter when you ask about a topic.
-- A **methodology-skill** for books with a quantitative model: all of that, plus a small calculator that *runs* the book's method. Every number is tagged with where it came from, and the calculator ships a `selftest` that has to reproduce the book's own worked figures — if it can't, it isn't trusted.
-
-The catch is extraction quality, and the `prepare_book_for_skill` tool checks it first. A clean EPUB becomes a real calculator; a scanned-image PDF, whose tables come out as noise, becomes a reference at best — so the probe tells you to re-grab the EPUB before building anything on sand. (Same reason search sorts EPUB-first.)
-
-Two worked examples ship in [`skills/examples/`](skills/examples/), both built from library books:
-
-- **`macedonian-logistics-advisor`** (Engels, *Alexander the Great and the Logistics of the Macedonian Army*) — computes an army's daily grain/water/forage, the pack-animals needed to carry it, how far it can march from a depot, and whether a desert crossing is survivable. Its selftest reproduces Engels's own pack-animal counts to within a rounding error.
-- **`macedonian-phalanx-advisor`** (Taylor, *The Macedonian Phalanx*) — computes formation frontage and depth, how many sarissa-points project from the hedge, the unit breakdown from file to full phalanx, and frontal density against a Roman line.
-
-See [`skills/README.md`](skills/README.md) for the generator recipe.
 
 ---
 

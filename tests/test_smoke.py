@@ -81,3 +81,13 @@ def test_config_library_dir_is_populated() -> None:
     assert isinstance(config.LIBRARY_DIR, str)
     assert len(config.LIBRARY_DIR) > 0
     assert config.DOWNLOAD_DIR == config.LIBRARY_DIR
+
+
+def test_doctor_runs_and_reports() -> None:
+    """doctor returns an int exit code and reports every core component."""
+    from bookfinder_general.doctor import run_doctor
+
+    code = run_doctor(launch_browser=False)
+    assert code in (0, 1)
+    # In this dev environment every required dep is installed, so core must be healthy.
+    assert code == 0
