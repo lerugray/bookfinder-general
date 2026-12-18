@@ -10,9 +10,11 @@ from rich.prompt import Confirm, IntPrompt, Prompt
 from rich.table import Table
 from rich.text import Text
 
+from .catalogs import CATALOGS
+from .zlibrary import fetch
 from .config import CONTENT_TYPES, DOWNLOAD_DIR, FILE_EXTENSIONS
 from .download import ensure_download_dir, try_download_from_links
-from .search import SearchResult, get_download_links, search
+from .search import SearchResult, default_source, get_download_links, search
 
 console = Console()
 
@@ -58,6 +60,9 @@ def print_results_table(results: list[SearchResult]):
         )
 
     console.print(table)
+    for index, row in enumerate(results, 1):
+        if row.source in CATALOGS:
+            console.print(Text(f"{index}. {row.url}"))
 
 
 def do_search(mirror_hint: str | None = None) -> tuple[list[SearchResult], str | None]:
@@ -90,18 +95,18 @@ def do_search(mirror_hint: str | None = None) -> tuple[list[SearchResult], str |
         console.print("[yellow]Empty query, try again.[/]")
         return [], mirror_hint
 
-    # Optional filters
-    use_filters = Confirm.ask("Apply filters (language/format/content type)?", default=False)
+    source = Prompt.ask("Catalog", choices=[*CATALOGS, "zlibrary", "annas"], default=default_source())
+    use_filters = source not in CATALOGS and Confirm.ask("Apply filters?", default=False)
 
     lang = ""
     ext = ""
     content = ""
 
     if use_filters:
-        console.print("\n[dim]Content types:[/]", ", ".join(f"{k or 'empty'}={v}" for k, v in CONTENT_TYPES.items()))
-        content = Prompt.ask("Content type", default="", show_default=True)
-
-        console.print("[dim]File formats:[/]", ", ".join(f"{k or 'empty'}={v}" for k, v in FILE_EXTENSIONS.items()))
+        if source == "annas":
+            console.print("[dim]Content types:[/]", ", ".join(CONTENT_TYPES))
+            content = Prompt.ask("Content type", default="", show_default=True)
+        console.print("[dim]File formats:[/]", "pdf, epub" if source == "zlibrary" else ", ".join(FILE_EXTENSIONS))
         ext = Prompt.ask("File extension", default="", show_default=True)
 
         lang = Prompt.ask("Language (e.g. en, es, de)", default="", show_default=True)
@@ -114,9 +119,9 @@ def do_search(mirror_hint: str | None = None) -> tuple[list[SearchResult], str |
             lang=lang,
             content=content,
             ext=ext,
-            mirror=mirror_hint,
+            source=source, mirror=mirror_hint if source == "annas" else None,
         )
-    except ConnectionError as e:
+    except (ValueError, ConnectionError) as e:
         console.print(f"[red]Connection error: {e}[/]")
         return [], None
 
@@ -158,6 +163,10 @@ def do_download(results: list[SearchResult], mirror: str | None):
         console.print("[yellow]No results to download from. Run a search first.[/]")
         return
 
+    if results[0].source in CATALOGS:
+        console.print("These are catalog records. Open a listed URL to check access options.")
+        return
+
     selection = Prompt.ask(
         "\n[bold cyan]Enter number(s) to download[/] (comma-separated, or 'all')",
         default="1",
@@ -175,6 +184,20 @@ def do_download(results: list[SearchResult], mirror: str | None):
 
     if not indices:
         console.print("[red]No valid selections.[/]")
+        return
+
+    if results[0].source == "zlibrary":
+        for idx in dict.fromkeys(indices):
+            item = results[idx]
+            try:
+                saved = fetch(item.source_id, title=item.title, author=item.author,
+                              language=item.language, year=item.year)
+            except (OSError, ValueError) as exc:
+                console.print(Text(str(exc), style="red"))
+                continue
+            console.print(Text(f"{saved['status']} · {saved['book_id']}"))
+            if saved.get("warning"):
+                console.print(Text(saved["warning"]))
         return
 
     # Ask for download directory
@@ -257,12 +280,7 @@ def main():
     """
     print_banner()
 
-    from .config import AA_KEY
-    if AA_KEY:
-        console.print("[green]Membership key detected — fast downloads enabled.[/]")
-    else:
-        console.print("[dim]No membership key set. A browser window will open for searches.[/]")
-        console.print("[dim]Set ANNAS_KEY env var for faster, headless access.[/]")
+    console.print("Book and article records link to the catalog. File sources require separate access.")
 
     results = []
     mirror = None
@@ -282,7 +300,7 @@ def main():
                 break
             elif choice == "s":
                 results, mirror = do_search(mirror_hint=mirror)
-                if results:
+                if results and results[0].source not in CATALOGS:
                     if Confirm.ask("\nDownload any of these?", default=False):
                         do_download(results, mirror)
             elif choice == "d":

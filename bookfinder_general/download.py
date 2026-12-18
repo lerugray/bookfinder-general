@@ -234,7 +234,7 @@ def download_file(
     return None
 
 
-# Sources that require login or are unreliable — skip these
+# Skip anonymous link lists for Z-Library. Its separate client uses edition IDs.
 SKIP_SOURCES = {"z-library"}
 
 # Max browser download attempts (each opens a Chromium window)

@@ -6,7 +6,7 @@
 
 **Search. Download. Extract. Translate. Summarize. Turn any book into an agent skill.**
 
-MCP server and research tool. Finds books on Anna's Archive, downloads them, pulls out the text, translates if needed, and writes summaries. Works with any MCP-compatible AI tool (Claude Code, Cursor, Windsurf, Continue.dev, and others).
+Search for books and journal articles, import your own PDFs and EPUBs, and find passages across your library. Use the browser, command line or an MCP client.
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-3776ab?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![MCP](https://img.shields.io/badge/MCP-compatible-00d4ff?style=flat-square)](https://modelcontextprotocol.io)
@@ -24,35 +24,17 @@ MCP server and research tool. Finds books on Anna's Archive, downloads them, pul
 
 ---
 
-## Why Bookfinder exists
+## What it does
 
-Three specific failures prompted this tool.
-
-First, Anna's Archive's relevance algorithm matches on author names and incidental keywords as often as on the actual title. Searching "Supplying War Van Creveld" returns an unrelated Patton book on the first page. Searching "Guns of August Tuchman" returns a Chinese translation of something else. Fine if you already know the MD5. Painful if you don't. Bookfinder re-ranks results by query-word overlap in the title before handing them back, so the book you asked for is the book you get.
-
-Second, most PDFs on Anna's Archive are scanned images, not extractable text. `pymupdf4llm` will happily chew on a 40MB image PDF for an hour and return nothing useful. EPUBs, by contrast, are HTML in a zip: they always extract cleanly. So Bookfinder sorts search results EPUB-first, skips text extraction on PDFs over 25MB by default, and the MCP server's tool descriptions tell the calling model to prefer EPUB. Nothing clever; just avoiding the trap.
-
-Third, LLM summaries of non-fiction default to a recognizable boilerplate: "delve into," "it's worth noting," "navigate the complexities." The summarizer ships with [stop-slop](https://github.com/hardikpandya/stop-slop) rules baked into the prompt, which strip most of the obvious tells. Summaries still read like summaries, but they read less like an LLM wrote them.
-
-Bookfinder doesn't do anything Anna's Archive, `pymupdf4llm`, and an LLM can't do on their own. It does the glue work: right result, clean text, readable prose. The MCP server exposes ten tools so any MCP-compatible client can call any step directly, or the whole pipeline end-to-end.
-
----
-
-## What It Does
-
-```
-Search query ──> Anna's Archive ──> Download ──> Extract text ──> Translate ──> Summarize ──> PDF Report
-                                        │              │              │              │
-                                   mirror fallback   Markdown    Google Translate  stop-slop
-                                   (LibGen, IPFS)   (pymupdf4llm)  (if non-English)  rules
-```
+A search for a campaign often turns up books in several languages, articles in different journals and scans with little searchable text. Bookfinder keeps the original file, extracts what it can and gives each work a library ID you can cite in a project.
 
 | Feature | Description |
 |---------|-------------|
-| **Search** | Search Anna's Archive by title, author, ISBN, language |
-| **Download** | Mirror fallback across LibGen, IPFS, Anna's Archive. Validates every file |
-| **Extract** | PDF/EPUB to Markdown. Prefers EPUBs (real text). OCR fallback for scans |
-| **Translate** | Non-English books auto-translated via Google Translate at download time |
+| **Discovery** | Open Library book records and Crossref journal articles with DOI links |
+| **Import** | Add local PDFs or EPUBs, including article PDFs. Check the bytes and skip duplicates |
+| **File sources** | Optional Z-Library client and the legacy Anna’s Archive integration |
+| **Extract** | PDF and EPUB to Markdown, with optional OCR for scans |
+| **Translate** | Optional translation through Google Translate. Local imports leave it off by default |
 | **Summarize** | Research summaries with [stop-slop](https://github.com/hardikpandya/stop-slop) rules so they read like a person wrote them |
 | **PDF Reports** | Cover pages, headings, page numbers. Proper typography |
 | **Topic Briefs** | Combine multiple books into one research brief |
@@ -81,7 +63,7 @@ See [`skills/README.md`](skills/README.md) for the generator recipe.
 
 ---
 
-## Quick Start## Quick Start
+## Quick Start
 
 ### Install
 
@@ -94,7 +76,7 @@ pip install -e .
 **Optional extras:**
 
 ```bash
-pip install -e ".[browser]"    # Browser automation (needed for search — Cloudflare bypass)
+pip install -e ".[browser]"    # Legacy Anna’s Archive searches only
 playwright install chromium
 
 pip install -e ".[ocr]"        # OCR for scanned PDFs (RapidOCR, works on Python 3.11–3.14)
@@ -106,9 +88,28 @@ pip install -e ".[ocr]"        # OCR for scanned PDFs (RapidOCR, works on Python
 python -m bookfinder_general doctor
 ```
 
-One table: every dependency, the browser binary, your key, the write paths — each with the exact command to fix it. If something misbehaves later, run this first.
+The doctor checks dependencies, library access and the optional client installation. It does not verify a remote account.
 
-> **Note:** Playwright is required for searching Anna's Archive (Cloudflare protection). An `ANNAS_KEY` lets you skip Playwright for *downloads* but not for search.
+### Choose a catalog
+
+- **Open Library** opens a book record with editions and access options.
+- **Crossref** finds journal articles. Follow the DOI to the publisher to check access.
+- **Import** accepts a PDF or EPUB already on this computer. Drop files on the Import tab or use the command below. Bookfinder uses the title and author in the file where available. The original filename provides a fallback title. Local imports do not trigger git sync.
+- **Z-Library** uses a separately installed [heartleo/zlib](https://github.com/heartleo/zlib) client. The adapter targets the JSON interface in v0.0.17. It requires a valid client sign-in. Verify the service independently before signing in. Never send login details to an assistant, export browser cookies or override a domain warning. Only select files you have permission to download.
+- **Anna’s Archive** keeps the legacy browser integration for existing users. Its availability depends on the service.
+
+The web app, command line and MCP tools default to Open Library. A query goes only to the selected catalog. Open Library and Crossref return **records**, so a result does not guarantee full text. Once you obtain a copy, import it to make it searchable. No sign-in or Playwright installation is required for record search or import.
+
+```bash
+python main.py --source openlibrary "Carl von Clausewitz"
+python main.py --source crossref "Franco-Prussian War"
+python main.py --import-file "/path/to/article.pdf"
+python main.py --source zlibrary --lang en --ext epub "On War"
+```
+
+For Z-Library, set `BOOKFINDER_ZLIB_BIN` to the client executable if it is outside the usual search path. Bookfinder also recognizes `~/.local/share/bookfinder-general/bin/zlib`. It never asks for a password. Choose the edition deliberately. A download can use part of your account allowance. The adapter checks the full ID, file size and actual file type before adding it to the library. It checks previously imported edition IDs before requesting a file again and compares file digests after retrieval.
+
+For Python callers, `search(query, source="zlibrary")` returns `(rows, "zlibrary")`. Pass a row’s `source_id` to `bookfinder_general.zlibrary.fetch`. Calls to `search(query)` without a source or configuration retain the legacy Anna’s Archive default, so existing scripts expecting an MD5 keep working.
 
 ### Use
 
@@ -150,39 +151,13 @@ No `cwd` needed — the package is installed, so `python -m` works from anywhere
 </tr>
 </table>
 
-#### Setting your API key
+#### Asking your assistant
 
-Set `ANNAS_KEY` as an environment variable so it's available everywhere:
-
-```bash
-# Linux/Mac — add to ~/.bashrc or ~/.zshrc
-export ANNAS_KEY=your_key_here
-
-# Windows — set permanently
-setx ANNAS_KEY your_key_here
-```
-
-For Claude Code specifically, add it to `~/.claude/settings.json`:
-
-```json
-{
-  "env": {
-    "ANNAS_KEY": "your_key_here"
-  }
-}
-```
-
-This injects the key into all MCP server processes automatically — no need to put it in every `.mcp.json`.
-
-Then ask your AI:
-
-> *"Find me books about 17th century star fort design"*
+> Search my library for rail movements around Metz. If the book is missing, find Open Library records and Crossref articles, with links.
 >
-> *"Download that second result and tell me what it says about defensive geometry"*
->
-> *"Summarize the Moltke book, focus on tactical observations about artillery placement"*
->
-> *"Create a research brief combining all three books on Italian unification"*
+> Import my selected article PDF and show the passages that mention the Moselle.
+
+For file results, pass `source` and `source_id` directly from `search_books` to `download_book` along with the bibliographic fields. For Z-Library, leave `md5` empty. For record results use `record_url`. Use `import_book(filepath=...)` to index a local file. Translation can send text to an external service. Set `translate=false` on downloads when that is inappropriate.
 
 ---
 
@@ -190,7 +165,8 @@ Then ask your AI:
 
 | Tool | Purpose |
 |------|---------|
-| `search_books` | Search Anna's Archive with language, format, and content type filters |
+| `search_books` | Find books or articles in a selected catalog |
+| `import_book` | Index a selected PDF or EPUB by path without a catalog account |
 | `download_book` | Download + extract text + translate — saves to your research library |
 | `read_book` | Read a book's extracted text (returns English translation for foreign books) |
 | `list_library` | Browse and filter your research library |
@@ -229,38 +205,23 @@ Books are organized in `~/Research/BookFinder/` (configurable):
 
 ## How It Works
 
-### Cloudflare Bypass
+### File checks
 
-Anna's Archive sits behind Cloudflare. With an `ANNAS_KEY`, downloads go through their fast API and no browser is needed. Without a key, [Playwright](https://playwright.dev/) drives a headless Chromium to get past the challenge. Set `BOOKFINDER_HEADLESS=false` if you need to see the browser window.
-
-### Download Validation
-
-Downloads are checked against magic bytes (`%PDF`, `PK` for EPUBs, etc.) to catch HTML error pages and paywalls. If the fast API fails, falls back to LibGen and other mirrors. Tries multiple download servers and storage paths before giving up.
-
-### Mirror Rotation
-
-Tries `.gd`, `.gl`, `.pk` mirrors in order. Domains rotate due to legal pressure — update `config.py` if they change.
+Each local or Z-Library import accepts a single readable PDF or EPUB up to 256 MiB. The browser sends selected files to the local server only. If extraction fails, the import reports that the original was saved without searchable text. A file’s MD5 identifies matching bytes across filenames. Z-Library edition references stay separate from these hashes. Legacy download links use the existing Anna’s Archive provider.
 
 ### Text Extraction
 
-Search results put EPUBs first. EPUBs are HTML in a zip file, so they always have real text regardless of file size. PDFs are a gamble: small ones usually have embedded text, large ones are often scanned page images with nothing to extract.
+The MCP file search puts EPUBs first because they often contain useful text. Some books consist of scanned images. The library skips PDF extraction above 25 MiB unless OCR support is installed.
 
 [pymupdf4llm](https://github.com/pymupdf/RAG) handles text-based PDFs. [BeautifulSoup](https://www.crummy.com/software/BeautifulSoup/) handles EPUBs, including non-standard formats that use `.xml` content files instead of `.xhtml`. For scanned PDFs, install the optional `[ocr]` extra and [RapidOCR](https://github.com/RapidAI/RapidOCR) kicks in when regular extraction comes back empty.
 
 ### Translation
 
-Non-English books get translated via [Google Translate](https://github.com/nidhaloff/deep-translator) at download time. Good enough for AI analysis — not publication-grade.
+MCP downloads translate non-English books via [Google Translate](https://github.com/nidhaloff/deep-translator) unless you turn translation off. Browser imports and Z-Library downloads through the browser or command line leave translation off.
 
 ### Library Sync
 
-Set `BOOKFINDER_SYNC=true` to auto-commit and push after each download. Keeps extracted text synced across machines without the large original files. Set up:
-
-```bash
-cd ~/Research/BookFinder
-git init && git remote add origin git@github.com:you/your-library.git
-```
-
-Add `**/original.*` to `.gitignore` to keep the repo lightweight — only extracted text and metadata get pushed.
+MCP downloads can use `BOOKFINDER_SYNC=true` with a library that already has a Git remote. This may publish the original, text and metadata. Keep sync off for private research. Check the remote and your ignore rules before opting in. Local file imports do not initiate a sync.
 
 ### Summary Generation
 
@@ -272,22 +233,12 @@ Summaries run through embedded [stop-slop](https://github.com/hardikpandya/stop-
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `ANNAS_KEY` | Anna's Archive membership key (**recommended**) | *(none)* |
+| `BOOKFINDER_SOURCE` | `openlibrary`, `crossref`, `zlibrary` or `annas` | Open Library in the apps, legacy Anna’s Archive for direct Python calls |
+| `BOOKFINDER_ZLIB_BIN` | Path to the optional client executable | Local install, then `PATH` |
+| `ANNAS_KEY` | Optional legacy membership key | *(none)* |
 | `BOOKFINDER_LIBRARY` | Path to your research library | `~/Research/BookFinder` |
 | `BOOKFINDER_HEADLESS` | Set to `false` for visible browser window | `true` |
 | `BOOKFINDER_SYNC` | Auto-commit library to git after downloads | `false` |
-
-**Anna's Archive membership key** (recommended)
-
-A donation to Anna's Archive (~$5-20) gets you an API key. Downloads go through their fast API instead of scraping download pages (Playwright is still needed for search):
-
-```bash
-# Windows
-set ANNAS_KEY=your_key_here
-
-# Linux/Mac
-export ANNAS_KEY=your_key_here
-```
 
 ---
 
@@ -295,7 +246,7 @@ export ANNAS_KEY=your_key_here
 
 | Component | Library | Purpose |
 |-----------|---------|---------|
-| Browser | [Playwright](https://playwright.dev/) | Cloudflare bypass |
+| Browser | [Playwright](https://playwright.dev/) | Legacy catalog search |
 | Extraction | [pymupdf4llm](https://github.com/pymupdf/RAG) | PDF/EPUB to Markdown |
 | OCR | [RapidOCR](https://github.com/RapidAI/RapidOCR) | Scanned PDF fallback (optional) |
 | Translation | [deep-translator](https://github.com/nidhaloff/deep-translator) | Google Translate |

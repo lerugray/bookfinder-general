@@ -100,8 +100,19 @@ def run_doctor(launch_browser: bool = True) -> int:
     ocr_ok, ocr_msg, ocr_hint = _ocr_status()
     table.add_row("OCR (scanned PDFs)", f"[green]{ocr_msg}[/]" if ocr_ok else f"[yellow]{ocr_msg}[/]", ocr_hint)
 
+    from .search import default_source
+    from .zlibrary import executable
+    installed = bool(executable())
+    table.add_row("Z-Library (optional)", "client installed" if installed else "client absent",
+                  "Sign-in checked on search" if installed else "Install heartleo/zlib or import local files")
+    try:
+        table.add_row("Selected catalog", default_source(), "")
+    except ValueError as exc:
+        table.add_row("Selected catalog", "invalid setting", str(exc))
+        ok_required = False
+
     br_ok, br_msg, br_hint = _browser_status(launch_browser)
-    table.add_row("Browser (searches)", f"[green]{br_msg}[/]" if br_ok else f"[yellow]{br_msg}[/]", br_hint)
+    table.add_row("Browser (Anna’s Archive)", f"[green]{br_msg}[/]" if br_ok else f"[yellow]{br_msg}[/]", br_hint)
 
     if os.environ.get("ANNAS_KEY"):
         table.add_row("ANNAS_KEY", "[green]set — fast downloads[/]", "")

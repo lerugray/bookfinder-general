@@ -1,6 +1,7 @@
-"""Search functionality for Anna's Archive."""
+"""Research catalog selection and legacy Anna's Archive search."""
 
 import json
+import os
 import re
 from dataclasses import dataclass
 from urllib.parse import quote_plus
@@ -12,7 +13,7 @@ from .config import AA_KEY, HEADERS, MIRRORS, REQUEST_TIMEOUT
 
 @dataclass
 class SearchResult:
-    """A single search result from Anna's Archive."""
+    """A catalog result. Z-Library uses source_id instead of a file checksum."""
     title: str
     author: str
     publisher: str
@@ -23,6 +24,8 @@ class SearchResult:
     md5: str
     url: str
     description: str = ""
+    source: str = "annas"
+    source_id: str = ""
 
     def __str__(self):
         parts = [self.title]
@@ -54,6 +57,16 @@ def _find_working_mirror() -> str:
     return MIRRORS[0]  # Default to first mirror, browser will handle the rest
 
 
+def default_source(*, legacy: bool = False) -> str:
+    """The standalone interfaces default to books. Preserve unconfigured Python callers."""
+    choice = os.environ.get("BOOKFINDER_SOURCE", "").lower().strip()
+    if choice in {"", "auto"}:
+        return "annas" if legacy else "openlibrary"
+    if choice not in {"openlibrary", "crossref", "zlibrary", "annas"}:
+        raise ValueError("Choose openlibrary, crossref, zlibrary or annas for BOOKFINDER_SOURCE.")
+    return choice
+
+
 def search(
     query: str,
     lang: str = "",
@@ -62,13 +75,30 @@ def search(
     sort: str = "",
     page: int = 1,
     mirror: str | None = None,
+    source: str = "",
 ) -> tuple[list[SearchResult], str]:
     """
-    Search Anna's Archive for books using Playwright browser.
+    Search one selected catalog. Keep the legacy return shape and ranking.
 
     Returns a tuple of (results, mirror_used).
     """
-    if mirror is None:
+    from .zlibrary import find
+
+    from .catalogs import CATALOGS, discover
+    if not source:
+        if mirror:
+            source = mirror if mirror in {*CATALOGS, "zlibrary"} else "annas"
+        else:
+            source = default_source(legacy=True)
+    if source in CATALOGS:
+        if lang or ext or content or sort:
+            raise ValueError("For catalog records, search by title, author or subject without file filters.")
+        return discover(source, query, page), source
+    if source == "zlibrary":
+        return find(query, lang=lang, ext=ext, content=content, page=page, sort=sort), source
+    if source != "annas":
+        raise ValueError("Unknown source. Choose annas or zlibrary.")
+    if mirror is None or mirror in {*CATALOGS, "zlibrary"}:
         mirror = _find_working_mirror()
 
     from .browser import PLAYWRIGHT_AVAILABLE
@@ -264,6 +294,8 @@ def get_download_links(md5: str, mirror: str | None = None) -> list[dict]:
     If AA_KEY is set, tries the fast download API first.
     Otherwise uses browser to scrape the detail page.
     """
+    if mirror in {"zlibrary", "openlibrary", "crossref"} or not re.fullmatch(r"[a-fA-F0-9]{32}", md5 or ""):
+        raise ValueError("Anna’s Archive requires a file MD5. For Z-Library use its source_id.")
     if mirror is None:
         mirror = _find_working_mirror()
 

@@ -4,9 +4,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Bookfinder General</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Old+Standard+TT:ital,wght@0,400;0,700;1,400&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500&display=swap" rel="stylesheet">
     <style>
         /* ── RESET ── */
         * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -567,6 +564,34 @@
             cursor: pointer;
         }
         .modal-close:hover { color: var(--text-primary); }
+        .filter-group[hidden] {display:none}
+        .filter-group label {color:var(--text-secondary)}
+        .search-row input {min-width:0}
+        .record-link {color:var(--text-primary);text-underline-offset:3px;white-space:nowrap}
+        .record-link:hover {color:var(--accent)}
+        .guide {font-size:13px;color:var(--text-secondary);margin-top:12px}
+        .drop-area {display:block;padding:22px 18px;background:var(--bg-inset);border:1px dashed var(--border-mid);margin:14px 0;cursor:pointer}
+        .drop-area:focus-within, .drop-area.pending {border-color:var(--accent);background:var(--row-selected)}
+        .drop-area strong {display:block;font: bold 20px Georgia,serif;margin-bottom:10px}
+        .drop-area input {max-width:100%}
+        #importReport {list-style:none;padding:0}
+        #importReport li {padding:12px 0;border-bottom:1px solid var(--row-sep);overflow-wrap:anywhere}
+        #importReport .error {color:var(--error)}
+        #importReport .success {color:var(--success)}
+        .row-status {overflow-wrap:anywhere}
+        .pager {display:flex;gap:14px;align-items:center;margin:12px 0}
+        .pager button {color:var(--text-primary);background:var(--bg-raised);border:1px solid var(--border-mid);padding:5px 10px;cursor:pointer}
+        .pager button:disabled {opacity:.5;cursor:default}
+        @media(max-width:620px){
+           .layout {padding:0 10px}
+           .tab {padding:8px}
+           .header-status,.status-strip .hint {display:none}
+           .result-row,.lib-row {flex-wrap:wrap;gap:8px}
+           .result-main {min-width:0;flex-basis:100%}
+           .result-title-line {white-space:normal;flex-wrap:wrap}
+           .result-title,.result-author {white-space:normal;overflow-wrap:anywhere}
+           .search-row button {padding:8px 10px}
+        }
     </style>
 </head>
 <body>
@@ -580,11 +605,11 @@
                 </div>
                 <div class="header-right">
                     <button class="theme-toggle" id="themeToggle" onclick="toggleTheme()" title="Toggle light/dark">[light]</button>
-                    <div class="header-status" id="headerStatus">—</div>
                 </div>
             </div>
             <div class="tabs">
                 <button class="tab active" onclick="switchTab('search')">Search</button>
+                <button class="tab" onclick="switchTab('import')">Import</button>
                 <button class="tab" onclick="switchTab('library')">Library</button>
             </div>
         </header>
@@ -602,7 +627,16 @@
                     </div>
                     <div class="filters">
                         <div class="filter-group">
-                            <label>Language</label>
+                            <label for="source">Catalog</label>
+                            <select id="source">
+                                <option value="openlibrary">Open Library · Books</option>
+                                <option value="crossref">Crossref · Articles</option>
+                                <option value="zlibrary">Z-Library</option>
+                                <option value="annas">Anna’s Archive</option>
+                            </select>
+                        </div>
+                        <div class="filter-group">
+                            <label for="lang">Language</label>
                             <select id="lang">
                                 <option value="">All</option>
                                 <option value="en">English</option>
@@ -618,7 +652,7 @@
                             </select>
                         </div>
                         <div class="filter-group">
-                            <label>Format</label>
+                            <label for="ext">Format</label>
                             <select id="ext">
                                 <option value="">All</option>
                                 <option value="pdf">PDF</option>
@@ -628,7 +662,7 @@
                             </select>
                         </div>
                         <div class="filter-group">
-                            <label>Type</label>
+                            <label for="content">Type</label>
                             <select id="content">
                                 <option value="">All</option>
                                 <option value="book_nonfiction">Non-fiction</option>
@@ -637,10 +671,32 @@
                             </select>
                         </div>
                     </div>
+                    <p class="guide" id="catalogGuide"></p>
                 </div>
 
-                <div id="status" class="status" style="display:none;"></div>
+                <div id="status" role="status" class="status" style="display:none;"></div>
                 <div id="results"></div>
+            </div>
+
+            <div id="tab-import" class="tab-content">
+                <form id="intake" class="search-box">
+                    <p>Add books and articles to your research library. The originals stay on this computer.</p>
+                    <label class="drop-area" id="drop">
+                        <strong>Drop PDFs or EPUBs here</strong>
+                        <input type="file" id="files" multiple required accept=".pdf,.epub,application/pdf,application/epub+zip">
+                    </label>
+                    <div class="filters">
+                        <div class="filter-group">
+                            <label for="provenance">File source</label>
+                            <select id="provenance"><option value="local">Local file</option><option value="zlibrary">Z-Library</option></select>
+                        </div>
+                        <div class="search-row" style="margin:0">
+                            <button type="submit" id="addFiles">Add to library</button>
+                        </div>
+                    </div>
+                    <p class="guide">Up to 256 MiB per file. Bookfinder reads the title and author, extracts text when possible and skips duplicates. No sign-in required.</p>
+                </form>
+                <ul id="importReport" aria-live="polite"></ul>
             </div>
 
             <!-- ── LIBRARY TAB ── -->
@@ -657,9 +713,7 @@
 
         <!-- BOTTOM STATUS STRIP -->
         <div class="status-strip" id="statusStrip">
-            <span class="key-val">mirror <span class="val" id="stripMirror">—</span></span>
-            <span class="sep">·</span>
-            <span class="key-val">key <span class="val" id="stripKey">—</span></span>
+            <span class="key-val" id="stripMirror"></span>
             <span class="sep">·</span>
             <span class="key-val" id="stripTiming">—</span>
             <span class="spacer"></span>
@@ -710,10 +764,10 @@
 
         // ── ESCAPE ──
         function esc(s) {
-            if (typeof s !== 'string') return s ?? '';
+            s = String(s ?? '');
             const d = document.createElement('div');
             d.textContent = s;
-            return d.innerHTML;
+            return d.innerHTML.replaceAll('"', '&quot;').replaceAll("'", '&#39;');
         }
 
         // ── TAB SWITCHING ──
@@ -722,7 +776,10 @@
             document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
             document.querySelector(`.tab[onclick="switchTab('${tab}')"]`).classList.add('active');
             document.getElementById('tab-' + tab).classList.add('active');
-            if (tab === 'library') loadLibrary();
+            document.getElementById('stripMirror').textContent = tab === 'search'
+                ? document.getElementById('source').selectedOptions[0].textContent : 'Local research library';
+            updateStripTiming(tab === 'search' ? 'ready' : '');
+            if (tab === 'library') loadLibrary(document.getElementById('libQuery').value);
         }
 
         // ── RESULT-ROW SELECTION ──
@@ -739,7 +796,10 @@
         }
 
         // ── SEARCH ──
-        async function doSearch() {
+        async function doSearch(page = 1) {
+            const sourcePicker = document.getElementById('source');
+            const source = sourcePicker.value;
+            if (document.getElementById('searchBtn').disabled) return;
             const q = document.getElementById('query').value.trim();
             if (!q) return;
 
@@ -750,16 +810,16 @@
             const statusEl= document.getElementById('status');
             const resultsEl= document.getElementById('results');
 
-            btn.disabled = true; btn.textContent = 'Searching…';
+            sourcePicker.disabled = true; btn.disabled = true; btn.textContent = 'Searching…';
             statusEl.style.display = 'block'; statusEl.className = 'status';
-            statusEl.innerHTML = '<span class="searching-indicator">searching annas-archive.gl via playwright</span>';
+            statusEl.textContent = 'Searching ' + sourcePicker.selectedOptions[0].textContent + '…';
             resultsEl.innerHTML = '';
             resultRows = []; selectedIdx = -1;
             updateStripTiming('searching…');
 
             const t0 = performance.now();
             try {
-                const params = new URLSearchParams({ q, lang, ext, content });
+                const params = new URLSearchParams({ q, lang, ext, content, source, page });
                 const resp = await fetch('/api/search?' + params);
                 const data = await resp.json();
                 const elapsed = ((performance.now() - t0) / 1000).toFixed(1);
@@ -771,6 +831,15 @@
                     return;
                 }
                 if (!data.results || data.results.length === 0) {
+                    if (page > 1) {
+                        statusEl.textContent = 'No more matches. ';
+                        const back = document.createElement('button');
+                        back.className = 'btn-text';
+                        back.textContent = 'Previous page';
+                        back.onclick = () => doSearch(page - 1);
+                        statusEl.append(back);
+                        return;
+                    }
                     statusEl.textContent = 'No results. Try the author\'s surname plus one keyword from the title.';
                     return;
                 }
@@ -787,18 +856,32 @@
                     list.appendChild(detail);
                     resultRows.push(row);
                 });
+                if (source !== 'annas') {
+                    const pager = document.createElement('div');
+                    pager.className = 'pager';
+                    for (const delta of [-1, 1]) {
+                        const link = document.createElement('button');
+                        link.textContent = delta < 0 ? 'Previous' : 'Next';
+                        link.disabled = page + delta < 1 || page + delta > 500;
+                        link.onclick = () => { doSearch(page + delta); window.scrollTo(0,0); };
+                        if (delta === 1) pager.append('Page ' + page);
+                        pager.append(link);
+                    }
+                    resultsEl.append(pager);
+                }
             } catch (err) {
                 statusEl.className = 'status error';
                 statusEl.textContent = 'Connection error: ' + err.message;
                 updateStripTiming('error');
             } finally {
-                btn.disabled = false; btn.textContent = 'Search';
+                sourcePicker.disabled = false; btn.disabled = false; btn.textContent = 'Search';
             }
         }
 
         function createResultRow(r, idx) {
             const isTop = idx < 3;
             const md5 = r.md5 || ('row' + idx);
+            const record = ['openlibrary','crossref'].includes(r.source);
 
             // Main row
             const row = document.createElement('div');
@@ -812,20 +895,36 @@
                         ${r.author ? `<span class="result-author">${esc(r.author)}</span>` : ''}
                     </div>
                     <div class="result-biblio">
-                        ${r.year ? esc(r.year) : ''}${r.year ? '<span class="sep">·</span>' : ''}${r.language ? esc(r.language) : ''}${r.language ? '<span class="sep">·</span>' : ''}${r.extension ? esc(r.extension.toUpperCase()) : ''}${r.extension ? '<span class="sep">·</span>' : ''}${r.filesize ? esc(r.filesize) : ''}
+                        ${[r.publisher,r.year,r.language,r.extension?.toUpperCase(),r.filesize].filter(Boolean).map(esc).join('<span class="sep">·</span>')}
                     </div>
                 </div>
                 <div class="result-actions">
-                    <button class="btn-dl" id="dl-${esc(md5)}"
-                        onclick="event.stopPropagation(); downloadRow(this, ${esc(JSON.stringify(JSON.stringify(r)))}, '${esc(md5)}')">
-                        Download
-                    </button>
-                    <button class="btn-text" id="links-btn-${esc(md5)}"
-                        onclick="event.stopPropagation(); toggleLinks('${esc(md5)}', this)">
-                        Links
-                    </button>
                 </div>
             `;
+            const actions = row.querySelector('.result-actions');
+            if (record) {
+                const link = document.createElement('a');
+                link.className = 'record-link';
+                link.href = r.url;
+                link.target = '_blank';
+                link.rel = 'noopener noreferrer';
+                link.textContent = r.source === 'crossref' ? 'Open DOI ↗' : 'View book ↗';
+                actions.append(link);
+            } else {
+                const download = document.createElement('button');
+                download.className = 'btn-dl';
+                download.textContent = 'Download';
+                download.onclick = () => downloadRow(download, r);
+                actions.append(download);
+                if (r.source === 'annas') {
+                    const links = document.createElement('button');
+                    links.className = 'btn-text';
+                    links.textContent = 'Links';
+                    links.onclick = () => toggleLinks(md5, links);
+                    actions.append(links);
+                }
+            }
+            actions.addEventListener('click', e => e.stopPropagation());
             row.addEventListener('click', () => {
                 selectRow(idx);
                 toggleDetail(md5);
@@ -844,6 +943,7 @@
                         ${r.language  ? `<div><span class="field-label">LANGUAGE</span><span class="field-value">${esc(r.language)}</span></div>` : ''}
                         ${r.extension ? `<div><span class="field-label">FORMAT</span><span class="field-value">${esc(r.extension.toUpperCase())}</span></div>` : ''}
                         ${r.filesize  ? `<div><span class="field-label">SIZE</span><span class="field-value">${esc(r.filesize)}</span></div>` : ''}
+                        ${record || r.source === 'zlibrary' ? `<div><span class="field-label">REF</span><span class="field-value">${esc(r.source_id)}</span></div>` : ''}
                         ${r.md5       ? `<div><span class="field-label">MD5</span><span class="field-value field-md5" title="Click to copy" onclick="copyText('${esc(r.md5)}')">${esc(r.md5)}</span></div>` : ''}
                     </div>
                     <div class="download-links" id="links-${esc(md5)}"></div>
@@ -861,9 +961,10 @@
         }
 
         // ── DOWNLOAD ──
-        async function downloadRow(btn, bookJson, md5) {
-            const book = JSON.parse(bookJson);
-            const statusEl = document.getElementById('status-' + md5);
+        async function downloadRow(btn, book) {
+            const detail = btn.closest('.result-row').nextElementSibling;
+            detail.classList.add('open');
+            const statusEl = detail.querySelector('.row-status');
 
             btn.disabled = true; btn.textContent = 'Downloading…';
             if (statusEl) { statusEl.textContent = 'Downloading…'; statusEl.className = 'row-status'; }
@@ -884,6 +985,7 @@
 
                 let msg = data.status === 'already_downloaded' ? 'Already in library.' : 'Downloaded.';
                 if (data.has_content) msg += ' Text extracted.';
+                if (data.warning) msg += ' ' + data.warning;
                 if (data.has_translation) msg += ' Translated.';
 
                 if (statusEl) { statusEl.textContent = msg; statusEl.className = 'row-status success'; }
@@ -938,13 +1040,14 @@
                 const resp = await fetch('/api/library' + params);
                 const data = await resp.json();
                 if (!data.books || data.books.length === 0) {
-                    container.innerHTML = `<div class="empty-state">${query ? 'No matching books.' : 'Library empty. Search and download to begin.'}</div>`;
+                    container.innerHTML = `<div class="empty-state">${query ? 'No matching books.' : 'Library empty. Choose Import to add a PDF or EPUB.'}</div>`;
                     return;
                 }
                 container.innerHTML = `<div class="results-header"><span class="count">${data.books.length}</span> volume${data.books.length !== 1 ? 's' : ''}</div>
                     <div class="results-list">` +
                     data.books.map(b => {
                         const badges = [
+                            b.source === 'zlibrary' ? '<span class="lib-badge">Z-Library</span>' : '',
                             b.has_content ? '<span class="lib-badge">[text]</span>' : '',
                             b.has_translation ? '<span class="lib-badge">[translated]</span>' : '',
                             b.has_summary ? '<span class="lib-badge">[summarized]</span>' : '',
@@ -978,18 +1081,74 @@
             document.getElementById('stripTiming').textContent = msg;
         }
 
-        async function initStatusStrip() {
-            try {
-                const resp = await fetch('/api/status');
-                const data = await resp.json();
-                if (data.mirror) document.getElementById('stripMirror').textContent = data.mirror;
-                if (data.annas_key !== undefined) {
-                    document.getElementById('stripKey').textContent = data.annas_key ? 'set' : 'none';
-                }
-            } catch (e) {
-                // strip stays at defaults
+        const catalog = document.getElementById('source');
+        function chooseCatalog() {
+            const source = catalog.value;
+            const record = ['openlibrary','crossref'].includes(source);
+            const isZ = source === 'zlibrary';
+            for (const id of ['content','lang','ext']) {
+                const el = document.getElementById(id);
+                el.closest('.filter-group').hidden = record || (isZ && id === 'content');
+                el.value = '';
             }
+            for (const item of document.getElementById('ext').options) {
+                item.disabled = isZ && !['','epub','pdf'].includes(item.value);
+            }
+            document.getElementById('catalogGuide').textContent = {
+                openlibrary: 'Find a book and check its editions or borrowing options. Have a copy already? Choose Import.',
+                crossref: 'Find journal articles by topic or author. Open the DOI for the publisher’s page, then import your PDF.',
+                zlibrary: {{ installed|tojson }} ? 'Requires a separate, verified client sign-in. Never share a password or browser cookies. You can also import a file.' : 'Install the separate zlib client or import a file.',
+                annas: 'Legacy browser search. Availability varies.'
+            }[source];
+            document.getElementById('stripMirror').textContent = catalog.selectedOptions[0].textContent;
+            document.getElementById('status').style.display = 'none';
+            document.getElementById('results').replaceChildren();
+            resultRows = []; selectedIdx = -1;
+            updateStripTiming('ready');
         }
+        const drop = document.getElementById('drop');
+        const files = document.getElementById('files');
+        drop.ondragover = e => {e.preventDefault(); drop.classList.add('pending');};
+        drop.ondragleave = () => drop.classList.remove('pending');
+        drop.ondrop = e => {
+            e.preventDefault(); drop.classList.remove('pending');
+            if (!files.disabled && e.dataTransfer.files.length) files.files = e.dataTransfer.files;
+        };
+        document.getElementById('intake').onsubmit = async e => {
+            e.preventDefault();
+            const button = document.getElementById('addFiles');
+            const report = document.getElementById('importReport');
+            const source = document.getElementById('provenance');
+            const batch = Array.from(files.files);
+            report.replaceChildren();
+            button.disabled = files.disabled = source.disabled = true;
+            try {
+                for (const file of batch) {
+                    const line = document.createElement('li');
+                    line.textContent = 'Reading ' + file.name + '…';
+                    report.append(line);
+                    try {
+                        if (file.size > 256 * 1024 * 1024) throw Error('File exceeds 256 MiB.');
+                        const body = new FormData();
+                        body.append('file',file); body.append('source',source.value);
+                        const response = await fetch('/api/import', {method:'POST', headers:{'X-Bookfinder':'import'}, body});
+                        const result = await response.json();
+                        if (result.error) throw Error(result.error);
+                        const label = result.status === 'already_downloaded' ? 'Already in library' : 'Added';
+                        line.className = 'success';
+                        line.textContent = label + ' · ' + result.title + ' · ' + (result.warning || 'Text extracted') + ' · ' + result.book_id;
+                    } catch(error) {
+                        line.className = 'error';
+                        line.textContent = file.name + ' · ' + error.message;
+                    }
+                }
+            } finally {
+                files.value = '';
+                button.disabled = files.disabled = source.disabled = false;
+                document.getElementById('libQuery').value = '';
+                if (document.getElementById('tab-library').classList.contains('active')) loadLibrary();
+            }
+        };
 
         // ── HELP MODAL ──
         function closeHelp(e) {
@@ -1023,7 +1182,7 @@
                 switchTab('library');
                 return;
             }
-            if (!inInput && resultRows.length > 0) {
+            if (!inInput && document.getElementById('tab-search').classList.contains('active') && resultRows.length > 0) {
                 if (e.key === 'j') {
                     e.preventDefault();
                     selectRow(Math.min(selectedIdx + 1, resultRows.length - 1));
@@ -1050,10 +1209,9 @@
         });
 
         // ── INIT ──
-        initStatusStrip();
-        document.getElementById('query').addEventListener('keydown', e => {
-            if (e.key === 'Enter') doSearch();
-        });
+        catalog.value = {{ source|tojson }};
+        catalog.onchange = chooseCatalog;
+        chooseCatalog();
         // Sync toggle label after DOM ready (theme attr already set by inline script above)
         document.getElementById('themeToggle').textContent =
             document.documentElement.getAttribute('data-theme') === 'light' ? '[light]' : '[dark]';

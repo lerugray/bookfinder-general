@@ -1,26 +1,44 @@
 """Bookfinder General - Web UI with search, download, and library management."""
 
 import atexit
-import json
+from pathlib import Path
+import re
+from tempfile import TemporaryDirectory
 import os
 import sys
-import threading
 
 from flask import Flask, jsonify, render_template, request
 
 from bookfinder_general.browser import close_browser
 from bookfinder_general.config import LIBRARY_DIR
+from bookfinder_general.intake import MAX_BYTES, import_file, origin
+from bookfinder_general.zlibrary import executable, fetch
 from bookfinder_general.download import try_download_from_links
 from bookfinder_general.library import (
-    get_book,
     get_book_content,
     list_books,
     save_book,
     search_library,
 )
-from bookfinder_general.search import get_download_links, search
+from bookfinder_general.search import default_source, get_download_links, search
 
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = MAX_BYTES + 1024 * 1024
+app.config["TRUSTED_HOSTS"] = ["localhost", "127.0.0.1", "[::1]"]
+
+
+@app.before_request
+def same_site():
+    caller = request.headers.get("Origin")
+    if (request.headers.get("Sec-Fetch-Site") == "cross-site" or
+            (caller and caller != request.host_url.rstrip("/"))):
+        return jsonify(error="Open Bookfinder locally to use the library."), 403
+
+
+@app.errorhandler(413)
+def too_large(error):
+    return jsonify(error="Choose a PDF or EPUB up to 256 MiB."), 413
+
 
 # Track the last working mirror across requests
 _last_mirror = None
@@ -28,7 +46,32 @@ _last_mirror = None
 
 @app.route("/")
 def index():
-    return render_template("index.html")
+    return render_template("index.html", source=default_source(), installed=bool(executable()))
+
+
+@app.post("/api/import")
+def api_import():
+    """Only accept selected file bytes, never a client-provided filesystem path."""
+    if request.headers.get("X-Bookfinder") != "import":
+        return jsonify(error="Use the local Import tab."), 403
+    upload = request.files.get("file")
+    if not upload or not upload.filename:
+        return jsonify(error="Choose a PDF or EPUB file."), 400
+    try:
+        with TemporaryDirectory(prefix="bookfinder-import-") as tmp:
+            path = Path(tmp) / "upload"
+            upload.save(path)
+            result = import_file(
+                path, original_name=Path(upload.filename).name,
+                source=request.form.get("source", "local"),
+                title=request.form.get("title", ""), author=request.form.get("author", ""),
+                year=request.form.get("year", ""),
+            )
+            return jsonify(result)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    except OSError:
+        return jsonify(error="Could not save this file. Check the library and free space."), 500
 
 
 @app.route("/api/search")
@@ -44,10 +87,13 @@ def api_search():
     content = request.args.get("content", "")
 
     try:
+        source = request.args.get("source") or default_source()
         results, mirror = search(
-            query=query, lang=lang, ext=ext, content=content, mirror=_last_mirror,
+            query=query, lang=lang, ext=ext, content=content, source=source,
+            page=int(request.args.get("page", 1)), mirror=_last_mirror if source == "annas" else None,
         )
-        _last_mirror = mirror
+        if source == "annas":
+            _last_mirror = mirror
 
         return jsonify({
             "results": [
@@ -58,7 +104,8 @@ def api_search():
                     "language": r.language,
                     "extension": r.extension,
                     "filesize": r.filesize,
-                    "md5": r.md5,
+                    "md5": r.md5, "publisher": r.publisher,
+                    "source": r.source, "source_id": r.source_id or r.md5,
                     "url": r.url,
                     "description": r.description,
                 }
@@ -67,7 +114,7 @@ def api_search():
             "mirror": mirror,
         })
 
-    except ConnectionError as e:
+    except (ConnectionError, ValueError) as e:
         return jsonify({"error": str(e), "results": []})
     except Exception as e:
         return jsonify({"error": f"Unexpected error: {e}", "results": []})
@@ -78,8 +125,8 @@ def api_links():
     global _last_mirror
 
     md5 = request.args.get("md5", "").strip()
-    if not md5:
-        return jsonify({"error": "No MD5 provided", "links": []})
+    if request.args.get("source", "annas") != "annas" or not re.fullmatch(r"[0-9a-fA-F]{32}", md5):
+        return jsonify(error="Choose an Anna’s Archive result.", links=[]), 400
 
     try:
         links = get_download_links(md5, mirror=_last_mirror)
@@ -94,10 +141,25 @@ def api_links():
 def api_download():
     """Download a book, extract text, translate, and save to library."""
     data = request.get_json()
-    if not data or "md5" not in data:
-        return jsonify({"error": "No MD5 provided"})
-
-    md5 = data["md5"]
+    if not isinstance(data, dict):
+        return jsonify(error="Choose a search result."), 400
+    source = data.get("source", "annas")
+    if source == "zlibrary":
+        if data.get("md5") or data.get("extension", "pdf") not in ("pdf", "epub"):
+            return jsonify(error="Choose a Z-Library PDF or EPUB result."), 400
+        try:
+            return jsonify(fetch(
+                data.get("source_id"), title=data.get("title"), author=data.get("author"),
+                year=data.get("year"), language=data.get("language"),
+            ))
+        except (ValueError, ConnectionError) as exc:
+            return jsonify(error=str(exc)), 400
+        except OSError:
+            return jsonify(error="Could not save the file to the library."), 500
+    md5 = data.get("md5") or data.get("source_id")
+    if (source != "annas" or not isinstance(md5, str) or not re.fullmatch(r"[0-9a-fA-F]{32}", md5)
+            or data.get("source_id", md5) != md5):
+        return jsonify(error="Choose a downloadable edition from the search results."), 400
     title = data.get("title", "Unknown")
     author = data.get("author", "")
     year = data.get("year", "")
@@ -186,7 +248,7 @@ def api_library():
     return jsonify({
         "books": [
             {
-                "id": b.id,
+                "id": b.id, "source": origin(b),
                 "title": b.title,
                 "author": b.author,
                 "year": b.year,

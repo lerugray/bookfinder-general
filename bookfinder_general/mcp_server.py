@@ -8,6 +8,8 @@ import asyncio
 import json
 import logging
 import os
+from pathlib import Path
+import re
 import sys
 
 from mcp.server.fastmcp import FastMCP
@@ -21,6 +23,8 @@ logging.basicConfig(
 )
 
 from .config import LIBRARY_DIR
+from .intake import import_file, origin
+from .zlibrary import fetch
 from .library import (
     BookEntry,
     get_book,
@@ -34,12 +38,14 @@ mcp = FastMCP(
     "bookfinder-general",
     instructions=(
         "Bookfinder General helps you search for, download, and read research books. "
-        "Use search_books to find books on Anna's Archive, download_book to "
+        "Use search_books. Open Library and Crossref return records with links only. "
+        "For file results pass the result's source and source_id to download_book, "
+        "or use import_book on a local PDF or EPUB that the user selects. "
+        "Never request account details. Use download_book to "
         "save them with extracted text and translations, read_book to analyze content, "
         "and summarize_book to create clean research summaries with PDF reports. "
         "IMPORTANT: Always prefer EPUB format over PDF when both are available — "
-        "EPUBs are real text and extract cleanly, while large PDFs are often scanned "
-        "images with no extractable text. Search results are sorted with EPUBs first."
+        "EPUBs often contain searchable text, while large PDFs may need OCR."
     ),
 )
 
@@ -50,11 +56,18 @@ def _validate_deps():
     from .browser import PLAYWRIGHT_AVAILABLE
 
     if not PLAYWRIGHT_AVAILABLE:
-        logger.warning("Playwright not installed — browser search disabled, ANNAS_KEY required")
+        logger.warning("Playwright not installed — Anna’s Archive browser search disabled")
     if not AA_KEY and not PLAYWRIGHT_AVAILABLE:
-        logger.error("Neither Playwright nor ANNAS_KEY available — search/download will not work")
+        logger.info("Local import and the optional Z-Library client work independently of Anna’s Archive.")
     if AA_KEY:
         logger.info(f"ANNAS_KEY configured — fast downloads enabled")
+
+    # PyMuPDF's layout parser otherwise writes notices into the JSON-RPC stream.
+    try:
+        import pymupdf
+        pymupdf.set_messages(stream=sys.stderr)
+    except ImportError:
+        logger.warning("PyMuPDF not installed — PDF intake disabled")
 
     for mod, name in [("pymupdf4llm", "PDF text extraction"), ("deep_translator", "translation")]:
         try:
@@ -120,12 +133,14 @@ async def search_books(
     language: str = "",
     file_format: str = "",
     content_type: str = "",
+    source: str = "",
+    page: int = 1,
 ) -> str:
-    """Search Anna's Archive for books.
+    """Search one catalog. Pass source and source_id unchanged to download_book.
 
     Results are sorted with EPUB first (best for text extraction), then PDF.
     When downloading, prefer the first EPUB result with a real file size —
-    EPUBs always have extractable text, while large PDFs may be scanned images.
+    Some large PDFs are scanned images and require OCR.
 
     Args:
         query: Search terms — works with titles in any language, author names,
@@ -133,27 +148,31 @@ async def search_books(
         language: Filter by language code (e.g. 'en', 'de', 'fr'). Empty for all.
         file_format: Filter by file type (e.g. 'pdf', 'epub'). Empty for all.
                      Leave empty to get both formats (recommended).
-        content_type: Filter by content type ('book_nonfiction', 'book_fiction',
+        source: openlibrary (book records), crossref (journal articles), zlibrary or annas.
+                Omit filters for record searches. Records have URLs, no files.
+                An empty value uses the configured catalog.
+        page: Page number starting at 1.
+        content_type: Anna's Archive only. Filter by content type ('book_nonfiction', 'book_fiction',
                       'magazine', etc.). Empty for all.
 
     Returns:
-        JSON array of search results with title, author, year, format, size, and md5.
+        JSON array of search results with title, author, year, format, size, source and source_id.
     """
-    from .search import search
+    from .search import default_source, search
 
     def _do_search():
         return search(
             query=query,
             lang=language,
             ext=file_format,
-            content=content_type,
+            content=content_type, source=source or default_source(), page=page,
         )
 
     try:
         results, mirror = await asyncio.wait_for(asyncio.to_thread(_do_search), timeout=120)
     except asyncio.TimeoutError:
         return json.dumps({"error": "Search timed out after 2 minutes. Try again."})
-    except ConnectionError as e:
+    except (ConnectionError, ValueError) as e:
         return json.dumps({"error": str(e)})
     except Exception as e:
         logger.error(f"Search error: {e}")
@@ -178,7 +197,7 @@ async def search_books(
         # EPUB gets priority (0), then PDF (1), then others (2)
         fmt_priority = 0 if r.extension == "epub" else (1 if r.extension == "pdf" else 2)
         # Within same format, prefer larger files (more likely to be real)
-        return (fmt_priority, -size_val)
+        return (fmt_priority, 0 if r.source == "zlibrary" else -size_val)
 
     sorted_results = sorted(results, key=_sort_key)
 
@@ -191,19 +210,22 @@ async def search_books(
                 "language": r.language,
                 "format": r.extension,
                 "size": r.filesize,
+                "publisher": r.publisher, "record_url": r.url if r.source in {"openlibrary", "crossref"} else "",
+                "source": r.source, "source_id": r.source_id or r.md5,
                 "md5": r.md5,
             }
             for r in sorted_results
         ],
         "count": len(sorted_results),
         "mirror": mirror,
-        "note": "Results sorted with EPUB first (best for text extraction), then PDF.",
+        "note": ("Records only. Open record_url for access options or import a local file."
+                 if mirror in {"openlibrary", "crossref"} else "EPUB files first, then PDFs."),
     }, ensure_ascii=False)
 
 
 @mcp.tool()
 async def download_book(
-    md5: str,
+    md5: str = "",
     title: str = "",
     author: str = "",
     year: str = "",
@@ -212,6 +234,8 @@ async def download_book(
     save_to_project: bool = False,
     project_path: str = "",
     translate: bool = True,
+    source: str = "",
+    source_id: str = "",
 ) -> str:
     """Download a book and process it for research use.
 
@@ -220,7 +244,9 @@ async def download_book(
     research library.
 
     Args:
-        md5: The MD5 hash of the book (from search_books results).
+        source: zlibrary or annas, as returned by search_books.
+        source_id: Full edition reference from search_books. Required for Z-Library.
+        md5: Legacy Anna's Archive file ID. Leave empty for Z-Library.
         title: Book title (for organizing the library).
         author: Book author.
         year: Publication year.
@@ -235,12 +261,36 @@ async def download_book(
         JSON with the book's library ID and paths to all generated files.
     """
     try:
+        if source in {"openlibrary", "crossref"}:
+            raise ValueError("This is a catalog record. Open record_url or use import_book for a local copy.")
+        if source == "zlibrary" or (not source and ":" in source_id):
+            if md5 or file_format.lower() not in {"pdf", "epub", ""}:
+                raise ValueError("Use a Z-Library source_id and a PDF or EPUB result without an MD5.")
+            project = Path(project_path).expanduser() if save_to_project and project_path else None
+            saved = await asyncio.to_thread(
+                fetch, source_id, title=title, author=author, year=year, language=language,
+                project_dir=project, translate=translate,
+            )
+            if project:
+                saved["project_path"] = str(project / "research" / saved["book_id"])
+            if saved["status"] == "downloaded":
+                entry = get_book(saved["book_id"])
+                if entry:
+                    await asyncio.to_thread(_sync_library, entry)
+            return json.dumps(saved, ensure_ascii=False)
+        if source not in {"", "annas"} or (md5 and source_id and md5 != source_id):
+            raise ValueError("Use the matching source and source_id from one search result.")
+        md5 = md5 or source_id
+        if not re.fullmatch(r"[0-9a-fA-F]{32}", md5):
+            raise ValueError("Supply a valid MD5 or the source and source_id from search_books.")
         return await _download_book_impl(
             md5=md5, title=title, author=author, year=year,
             language=language, file_format=file_format,
             save_to_project=save_to_project,
             project_path=project_path, translate=translate,
         )
+    except (ConnectionError, ValueError) as e:
+        return json.dumps({"error": str(e)})
     except Exception as e:
         logger.error(f"download_book crashed: {e}")
         return json.dumps({"error": f"Download failed unexpectedly: {e}"})
@@ -392,6 +442,27 @@ async def _download_book_impl(
 
 
 @mcp.tool()
+async def import_book(filepath: str, title: str = "", author: str = "", year: str = "",
+                      language: str = "", source: str = "local", translate: bool = False) -> str:
+    """Import a user-selected local PDF or EPUB, including articles. No catalog login required.
+
+    Set source to zlibrary for a file saved from that website, otherwise local.
+    Uses embedded metadata where available. Translation is optional and sends text
+    to the configured translation service. Local imports do not trigger git sync.
+    """
+    try:
+        saved = await asyncio.to_thread(
+            import_file, Path(filepath).expanduser(), title=title, author=author, year=year,
+            language=language, source=source, translate=translate,
+        )
+        return json.dumps(saved, ensure_ascii=False)
+    except ValueError as exc:
+        return json.dumps({"error": str(exc)})
+    except OSError:
+        return json.dumps({"error": "Could not read the selected file or write the library."})
+
+
+@mcp.tool()
 def list_library(query: str = "") -> str:
     """List books in the research library.
 
@@ -412,7 +483,7 @@ def list_library(query: str = "") -> str:
     return json.dumps({
         "books": [
             {
-                "id": b.id,
+                "id": b.id, "source": origin(b),
                 "title": b.title,
                 "author": b.author,
                 "year": b.year,
