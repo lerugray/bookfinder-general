@@ -178,7 +178,7 @@ def fetch(
         raise ValueError("Use the complete Z-Library source_id from search_books.")
     with _download_lock:
         for entry in library.list_books():
-            if entry.source_url == f"zlibrary/book/{ref}":
+            if entry.source_url == f"zlibrary/book/{ref}" or ref in entry.zlibrary_ids:
                 if project_dir:
                     library._copy_to_project(entry, project_dir)
                 return describe(entry, True)

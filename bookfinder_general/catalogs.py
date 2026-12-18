@@ -10,7 +10,7 @@ import requests
 from .search import SearchResult, _rank_by_relevance
 
 CATALOGS = {"openlibrary": "Open Library", "crossref": "Crossref"}
-_AGENT = "Bookfinder-General/0.3 (+https://github.com/lerugray/bookfinder-general)"
+_AGENT = "Bookfinder-General/0.4.0 (+https://github.com/lerugray/bookfinder-general)"
 
 
 def _get(url, params):

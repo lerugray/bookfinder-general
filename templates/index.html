@@ -616,6 +616,7 @@
 
         <!-- MAIN -->
         <main>
+            {% if warning %}<p role="alert" class="status error">{{ warning }}</p>{% endif %}
             <!-- ── SEARCH TAB ── -->
             <div id="tab-search" class="tab-content active">
                 <div class="search-box">

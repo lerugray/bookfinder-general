@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import zipfile
 
 import pytest
@@ -92,12 +93,21 @@ else:
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    fake = tmp_path / "test zlib"
+    fake = tmp_path / "test zlib.py"
     fake.write_text(CLIENT)
     fake.chmod(0o700)
     sample = tmp_path / "book.epub"
     sample.write_bytes(epub())
-    monkeypatch.setenv("BOOKFINDER_ZLIB_BIN", str(fake))
+    original = subprocess.run
+
+    def launch(cmd, **kwargs):
+        assert cmd[0] == str(fake)
+        return original([sys.executable, *cmd], **kwargs)
+
+    monkeypatch.setattr(
+        zlibrary, "executable", lambda: str(fake) if fake.exists() else None
+    )
+    monkeypatch.setattr(subprocess, "run", launch)
     monkeypatch.setenv("BFG_TEST_FILE", str(sample))
     return fake
 
@@ -354,3 +364,72 @@ print(asyncio.run(import_book(sys.argv[1])))
         check=True,
     )
     assert json.loads(run.stdout)["has_content"] is True
+
+
+def test_reimport_repairs_large_pdf_and_preserves_metadata(tmp_path, monkeypatch):
+    from bookfinder_general import extractor
+
+    path = tmp_path / "old.pdf"
+    path.write_bytes(pdf())
+    digest = hashlib.md5(path.read_bytes()).hexdigest()
+    entry = library.save_book(
+        path,
+        "Historical papers",
+        "",
+        "",
+        "English",
+        "pdf",
+        "",
+        digest,
+        "local",
+        extract_text=False,
+        translate=False,
+    )
+    metadata = Path(entry.metadata_path)
+    metadata.write_text(
+        json.dumps({**json.loads(metadata.read_text()), "custom": "preserve"})
+    )
+    monkeypatch.setattr(extractor, "LARGE_PDF_BYTES", 1)
+    monkeypatch.setattr(
+        extractor, "_extract_pdf_with_ocr", lambda *a: pytest.fail("unexpected OCR")
+    )
+    result = intake.import_file(path)
+    assert result["status"] == "already_downloaded"
+    assert (
+        result["has_content"]
+        and json.loads(metadata.read_text())["custom"] == "preserve"
+    )
+    assert "PDF page 1" in mcp_server.read_book(entry.id)
+    assert "pontoon" in mcp_server.read_book(entry.id)
+
+
+def test_image_only_pdf_reports_missing_text(tmp_path, monkeypatch):
+    import pymupdf
+    from bookfinder_general import extractor
+
+    monkeypatch.setattr(extractor, "LARGE_PDF_BYTES", 1)
+    monkeypatch.setattr(extractor, "RAPIDOCR_AVAILABLE", False)
+    path = tmp_path / "scanned.pdf"
+    with pymupdf.open() as doc:
+        doc.new_page()
+        doc.save(str(path))
+    result = intake.import_file(path)
+    assert not result["has_content"] and result["warning"]
+
+
+def test_remember_edition_when_bytes_match_local_copy(client):
+    prior = intake.import_file(Path(os.environ["BFG_TEST_FILE"]))
+    first = zlibrary.fetch("123:cab3")
+    assert first["book_id"] == prior["book_id"] and first["source"] == "local"
+    client.unlink()
+    assert zlibrary.fetch("123:cab3")["book_id"] == prior["book_id"]
+
+
+def test_bad_catalog_does_not_block_local_ui(monkeypatch):
+    import app
+
+    monkeypatch.setenv("BOOKFINDER_SOURCE", "misspelled")
+    with app.app.test_client() as http:
+        response = http.get("/")
+        assert response.status_code == 200 and b"BOOKFINDER_SOURCE" in response.data
+        assert b'id="tab-import"' in response.data

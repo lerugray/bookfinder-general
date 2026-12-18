@@ -127,6 +127,7 @@ def import_file(
             None,
         )
         if prior is not None:
+            library.update_import(prior, source_id)
             if project_dir:
                 library._copy_to_project(prior, project_dir)
             book = prior

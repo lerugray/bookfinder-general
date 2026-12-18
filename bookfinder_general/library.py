@@ -10,6 +10,8 @@ import json
 import os
 import re
 import shutil
+import sys
+import tempfile
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -45,6 +47,7 @@ class BookEntry:
     has_content: bool = False
     has_translation: bool = False
     tags: list[str] = field(default_factory=list)
+    zlibrary_ids: list[str] = field(default_factory=list)
 
     @property
     def dir_path(self) -> str:
@@ -155,41 +158,8 @@ def save_book(
         original_file=original_filename,
     )
 
-    # Extract text to markdown (skip large PDFs over 25MB — likely scanned images)
-    # EPUBs are always extractable regardless of size (images inflate the zip but text is separate)
-    file_size_mb = os.path.getsize(original_dest) / (1024 * 1024)
-    is_epub = original_dest.lower().endswith('.epub')
-    if extract_text and file_size_mb > 25 and not is_epub:
-        import sys
-        from .extractor import RAPIDOCR_AVAILABLE
-        if RAPIDOCR_AVAILABLE:
-            print(f"[bookfinder] Large file ({file_size_mb:.1f}MB) — OCR available, attempting extraction", file=sys.stderr)
-        else:
-            print(f"[bookfinder] Skipping extraction: file is {file_size_mb:.1f}MB (limit 25MB, install rapidocr for OCR)", file=sys.stderr)
-            extract_text = False
-
     if extract_text:
-        try:
-            from .extractor import extract_to_markdown
-            content = extract_to_markdown(original_dest)
-            if content:
-                # Add header with metadata
-                header = f"# {title}\n\n"
-                if author:
-                    header += f"**Author:** {author}\n"
-                if year:
-                    header += f"**Year:** {year}\n"
-                if language:
-                    header += f"**Language:** {language}\n"
-                header += f"\n---\n\n"
-
-                with open(entry.content_path, "w", encoding="utf-8") as f:
-                    f.write(header + content)
-                entry.has_content = True
-        except Exception as e:
-            # Log but don't fail — the original file is still saved
-            import sys
-            print(f"[bookfinder] Text extraction failed: {e}", file=sys.stderr)
+        extract_missing_text(entry)
 
     # Translate if non-English
     if translate and entry.has_content and language and language.lower() not in ("english", "en"):
@@ -215,7 +185,6 @@ def save_book(
                     f.write(translated)
                 entry.has_translation = True
         except Exception as e:
-            import sys
             print(f"[bookfinder] Translation failed: {e}", file=sys.stderr)
 
     # Save metadata
@@ -226,6 +195,46 @@ def save_book(
         _copy_to_project(entry, project_dir)
 
     return entry
+
+
+def extract_missing_text(entry: BookEntry) -> bool:
+    """Index a saved original without replacing existing text or translating it."""
+    if os.path.isfile(entry.content_path):
+        return False
+    try:
+        from .extractor import extract_to_markdown
+
+        text = extract_to_markdown(os.path.join(entry.dir_path, entry.original_file))
+        if not text:
+            return False
+        lines = [f"# {entry.title}", ""]
+        for label, value in (("Author", entry.author), ("Year", entry.year), ("Language", entry.language)):
+            if value:
+                lines.append(f"**{label}:** {value}")
+        with open(entry.content_path, "x", encoding="utf-8") as output:
+            output.write("\n".join(lines) + "\n\n---\n\n" + text)
+        entry.has_content = True
+        return True
+    except Exception as exc:
+        print(f"[bookfinder] Text extraction failed: {exc}", file=sys.stderr)
+        return False
+
+
+def update_import(entry: BookEntry, source_id: str = "") -> None:
+    """Record edition aliases and repair skipped text on reimport, preserving extra metadata."""
+    changed = False
+    if source_id and source_id not in entry.zlibrary_ids and entry.source_url != f"zlibrary/book/{source_id}":
+        entry.zlibrary_ids.append(source_id)
+        changed = True
+    if not entry.has_content and entry.extension == "pdf":
+        changed = extract_missing_text(entry) or changed
+    if changed:
+        with open(entry.metadata_path, encoding="utf-8") as f:
+            data = json.load(f)
+        data.update(has_content=entry.has_content, zlibrary_ids=entry.zlibrary_ids)
+        with tempfile.NamedTemporaryFile(dir=entry.dir_path, mode="w", encoding="utf-8", delete=False) as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+        os.replace(f.name, entry.metadata_path)
 
 
 def _save_metadata(entry: BookEntry) -> None:

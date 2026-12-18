@@ -95,7 +95,12 @@ def do_search(mirror_hint: str | None = None) -> tuple[list[SearchResult], str |
         console.print("[yellow]Empty query, try again.[/]")
         return [], mirror_hint
 
-    source = Prompt.ask("Catalog", choices=[*CATALOGS, "zlibrary", "annas"], default=default_source())
+    try:
+        selected = default_source()
+    except ValueError as exc:
+        console.print(Text(str(exc), style="yellow"))
+        selected = "openlibrary"
+    source = Prompt.ask("Catalog", choices=[*CATALOGS, "zlibrary", "annas"], default=selected)
     use_filters = source not in CATALOGS and Confirm.ask("Apply filters?", default=False)
 
     lang = ""

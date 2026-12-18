@@ -41,8 +41,30 @@ def extract_to_markdown(filepath: str) -> str:
         raise ValueError(f"Unsupported file format: {ext}")
 
 
+LARGE_PDF_BYTES = 25 * 1024 * 1024
+
+
+def _embedded_pdf_text(filepath: str) -> str:
+    """Keep the page index even when printed page numbers differ from the scan."""
+    import pymupdf
+
+    pages = []
+    with pymupdf.open(filepath) as doc:
+        for number, page in enumerate(doc, 1):
+            text = page.get_text("text", sort=True).strip()
+            if text:
+                pages.append(f"## PDF page {number}\n\n{_clean_markdown(text)}")
+    return "\n\n".join(pages)
+
+
 def _extract_pdf(filepath: str) -> str:
     """Extract markdown from PDF using pymupdf4llm, with OCR fallback for scanned PDFs."""
+    if os.path.getsize(filepath) > LARGE_PDF_BYTES:
+        text = _embedded_pdf_text(filepath)
+        if not text and RAPIDOCR_AVAILABLE:
+            return _extract_pdf_with_ocr(filepath)
+        return text
+
     import pymupdf4llm
 
     md_text = pymupdf4llm.to_markdown(filepath)

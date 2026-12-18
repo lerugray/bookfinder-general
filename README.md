@@ -4,9 +4,13 @@
 
 # Bookfinder General
 
-**Search. Download. Extract. Translate. Summarize. Turn any book into an agent skill.**
+*Hwæt! Hwær sind þā bēc?*
 
-Search for books and journal articles, import your own PDFs and EPUBs, and find passages across your library. Use the browser, command line or an MCP client.
+**Where are the books?**
+
+Bookfinder General searches book and journal catalogs, imports PDFs and EPUBs, and lets you look up a passage across your own library. Use the browser, command line or an MCP client.
+
+[Get Bookfinder General](#quick-start) · [Choose a catalog](#choose-a-catalog) · [Use the MCP tools](#mcp-tools)
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-3776ab?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![MCP](https://img.shields.io/badge/MCP-compatible-00d4ff?style=flat-square)](https://modelcontextprotocol.io)
@@ -20,9 +24,17 @@ Search for books and journal articles, import your own PDFs and EPUBs, and find 
 
 ---
 
-> **Legal Disclaimer:** This tool is intended for accessing books and materials you are legally entitled to download. Users are solely responsible for ensuring compliance with applicable copyright laws in their jurisdiction. The authors do not condone or encourage copyright infringement.
+### A dedication to Anna’s Archive
 
----
+> To Anna’s Archive, which hath so often found us the very book we sought, and twelve more we knew not that we wanted till four of the clock.
+>
+> By order of the Bookfinder General, let the said volumes be shelved at once. The floorboards do complain.
+
+## New in 0.4.0
+
+Look up a book in Open Library, follow a journal article’s DOI through Crossref or search with the optional Z-Library client. Already have the files? Drop them on the **Import** tab. Bookfinder checks for duplicates and can now recover the text layer from large library scans.
+
+Use only material you’re entitled to download. Check the terms that apply where you live.
 
 ## What it does
 
@@ -39,50 +51,43 @@ A search for a campaign often turns up books in several languages, articles in d
 | **PDF Reports** | Cover pages, headings, page numbers. Proper typography |
 | **Topic Briefs** | Combine multiple books into one research brief |
 | **Library** | Organized collection with metadata, full-text search, git sync |
-| **Book → Skill** | Turn any downloaded book into a reusable agent skill — frameworks, glossary, chapter index, even a calculator that runs the book's own method ([details](#book--skill)) |
+| **Book → Skill** | Build a [reference or calculator](#book--skill) from a book in your library |
 
 ---
 
 ## Book → Skill
 
-Downloading a book is the start, not the end. The [`skills/`](skills/) directory turns a book you've pulled into the library into a reusable skill your AI loads on demand — built from the actual text, not its training-data memory of the book.
+The [skill builder](skills/README.md) turns a book into a reference your assistant can consult. A glossary and chapter index help it find the right passage. Where the author gives a quantitative method, a calculator can check the arithmetic against worked examples.
 
-Two kinds come out, depending on the book:
+Start with `prepare_book_for_skill`. It checks the extraction so you can catch a scrambled table before building a calculator around it.
 
-- A **study-skill** for any clean book: the author's frameworks, a glossary, and a chapter index that loads the right chapter when you ask about a topic.
-- A **methodology-skill** for books with a quantitative model: all of that, plus a small calculator that *runs* the book's method. Every number is tagged with where it came from, and the calculator ships a `selftest` that has to reproduce the book's own worked figures — if it can't, it isn't trusted.
+Two examples in [skills/examples](skills/examples/) show how this works.
 
-The catch is extraction quality, and the `prepare_book_for_skill` tool checks it first. A clean EPUB becomes a real calculator; a scanned-image PDF, whose tables come out as noise, becomes a reference at best — so the probe tells you to re-grab the EPUB before building anything on sand. (Same reason search sorts EPUB-first.)
-
-Two worked examples ship in [`skills/examples/`](skills/examples/), both built from library books:
-
-- **`macedonian-logistics-advisor`** (Engels, *Alexander the Great and the Logistics of the Macedonian Army*) — computes an army's daily grain/water/forage, the pack-animals needed to carry it, how far it can march from a depot, and whether a desert crossing is survivable. Its selftest reproduces Engels's own pack-animal counts to within a rounding error.
-- **`macedonian-phalanx-advisor`** (Taylor, *The Macedonian Phalanx*) — computes formation frontage and depth, how many sarissa-points project from the hedge, the unit breakdown from file to full phalanx, and frontal density against a Roman line.
-
-See [`skills/README.md`](skills/README.md) for the generator recipe.
-
----
+- **Macedonian logistics** uses Donald Engels’s figures to estimate the grain, water and pack animals an army needs for a march.
+- **Macedonian phalanx** uses the formation described by Taylor to calculate frontage, rank depth and the number of sarissa points projecting beyond the front rank.
 
 ## Quick Start
 
 ### Install
 
+Use Python 3.11 or newer. The GitHub source archive includes the web app, command line, MCP server and examples. You can also clone the repository.
+
 ```bash
 git clone https://github.com/lerugray/bookfinder-general.git
 cd bookfinder-general
-pip install -e .
+python -m pip install -e .
 ```
 
-**Optional extras:**
+The browser automation and OCR packages are optional.
 
 ```bash
-pip install -e ".[browser]"    # Legacy Anna’s Archive searches only
+pip install -e ".[browser]"    # For legacy Anna’s Archive searches
 playwright install chromium
 
-pip install -e ".[ocr]"        # OCR for scanned PDFs (RapidOCR, works on Python 3.11–3.14)
+pip install -e ".[ocr]"        # OCR for scanned PDFs
 ```
 
-**Then check your install:**
+Check your installation with the doctor.
 
 ```bash
 python -m bookfinder_general doctor
@@ -113,26 +118,28 @@ For Python callers, `search(query, source="zlibrary")` returns `(rows, "zlibrary
 
 ### Use
 
+The GitHub release also offers a Python wheel for the MCP server and library. Use the source archive or a clone for `app.py`, `main.py` and the bundled skills.
+
 <table>
 <tr>
 <td width="50%">
 
 #### Web UI
 
-Double-click **`START.bat`** or run:
+On Windows, double-click `START.bat`. On any platform, run the following from the source directory.
 
 ```bash
 python app.py
 ```
 
-Opens at [localhost:5000](http://localhost:5000).
+Open [localhost:5000](http://localhost:5000) in your browser.
 
 </td>
 <td width="50%">
 
 #### MCP Server
 
-After `pip install -e .`, bookfinder-general is available system-wide. Add to `.mcp.json` in any project:
+Add the following entry to your MCP client. Replace `python` with the full path to your virtual environment’s Python if needed.
 
 ```json
 {
@@ -145,7 +152,7 @@ After `pip install -e .`, bookfinder-general is available system-wide. Add to `.
 }
 ```
 
-No `cwd` needed — the package is installed, so `python -m` works from anywhere.
+Restart your MCP client after upgrading. It should list 11 Bookfinder tools.
 
 </td>
 </tr>
@@ -167,7 +174,7 @@ For file results, pass `source` and `source_id` directly from `search_books` to 
 |------|---------|
 | `search_books` | Find books or articles in a selected catalog |
 | `import_book` | Index a selected PDF or EPUB by path without a catalog account |
-| `download_book` | Download + extract text + translate — saves to your research library |
+| `download_book` | Save an edition with extracted text and optional translation |
 | `read_book` | Read a book's extracted text (returns English translation for foreign books) |
 | `list_library` | Browse and filter your research library |
 | `search_book_content` | Full-text search across all downloaded books |
@@ -181,7 +188,7 @@ For file results, pass `source` and `source_id` directly from `search_books` to 
 
 ## Library Structure
 
-Books are organized in `~/Research/BookFinder/` (configurable):
+Bookfinder keeps one folder per book in `~/Research/BookFinder/` by default.
 
 ```
 ~/Research/BookFinder/
@@ -211,7 +218,7 @@ Each local or Z-Library import accepts a single readable PDF or EPUB up to 256 M
 
 ### Text Extraction
 
-The MCP file search puts EPUBs first because they often contain useful text. Some books consist of scanned images. The library skips PDF extraction above 25 MiB unless OCR support is installed.
+The MCP file search puts EPUBs first because they often contain useful text. Some books consist of scanned images. For PDFs over 25 MiB, Bookfinder reads the embedded text and marks each page by its position in the PDF. Printed page numbers can differ. Re-import a previously skipped PDF to index it without duplicating the book. Image-only files still need OCR.
 
 [pymupdf4llm](https://github.com/pymupdf/RAG) handles text-based PDFs. [BeautifulSoup](https://www.crummy.com/software/BeautifulSoup/) handles EPUBs, including non-standard formats that use `.xml` content files instead of `.xhtml`. For scanned PDFs, install the optional `[ocr]` extra and [RapidOCR](https://github.com/RapidAI/RapidOCR) kicks in when regular extraction comes back empty.
 
@@ -261,8 +268,8 @@ Summaries run through embedded [stop-slop](https://github.com/hardikpandya/stop-
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+[MIT license](LICENSE)
 
 ---
 
-🎸 [*Witchfinder General* — Witchfinder General](https://www.youtube.com/watch?v=4bw-G4Ubof8)
+🎸 [*Witchfinder General* by Witchfinder General](https://www.youtube.com/watch?v=4bw-G4Ubof8)

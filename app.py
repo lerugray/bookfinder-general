@@ -46,7 +46,13 @@ _last_mirror = None
 
 @app.route("/")
 def index():
-    return render_template("index.html", source=default_source(), installed=bool(executable()))
+    try:
+        selected = default_source()
+        warning = ""
+    except ValueError as exc:
+        selected = "openlibrary"
+        warning = f"{exc} Showing Open Library. You can still import files."
+    return render_template("index.html", source=selected, installed=bool(executable()), warning=warning)
 
 
 @app.post("/api/import")
